@@ -39,7 +39,7 @@ function extractToolInput(content: ToolUseContent[] | undefined): unknown {
 // Bedrock calls per run. A malformed tool call is usually a one-off (the same
 // input succeeds on the next call), so one retry recovers it at the cost of a
 // second call only when the first fails.
-const MAX_ATTEMPTS = 2;
+const MAX_ATTEMPTS = 3;
 
 // Short description of what the model sent, saved in a failed row's error so
 // a failure can be diagnosed from the admin page without re-running it.

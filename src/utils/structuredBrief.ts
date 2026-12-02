@@ -79,7 +79,23 @@ const urgencyRank = (u: BriefUrgency) => BRIEF_URGENCIES.indexOf(u);
 // ---------- validation (model output → StructuredBriefs) ----------
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+// Claude sometimes wraps a plain-string field in a one-key object
+// ("whatsHappening": {"text": "..."}) even though the tool schema says string.
+// Seen 2026-12-01 on a live OCI incident: both attempts failed validation on
+// whatsHappening/seriousness. Unwrap a single string-valued key rather than
+// rejecting an otherwise complete brief. (Comment above: "one-key" wrapper
+// is the common case; a typed wrapper with a "value" key also occurs.)
+const str = (v: unknown): string | null => {
+  if (typeof v === 'string') return v.trim() || null;
+  if (isObj(v)) {
+    // Seen shapes: {"text": "..."} and {"__type": "string", "value": "..."}.
+    for (const key of ['text', 'value', 'content']) {
+      const inner = v[key];
+      if (typeof inner === 'string') return inner.trim() || null;
+    }
+  }
+  return null;
+};
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): T | null =>
   typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : null;
 
@@ -95,6 +111,16 @@ const unwrap = (v: unknown): unknown => {
   try {
     return JSON.parse(t);
   } catch {
+    // The model occasionally leaves a stray character or two after the quoted
+    // JSON (seen 2026-12-01: one extra "}" ending an executive brief). Trim a
+    // few trailing characters and retry; anything worse is genuinely broken.
+    for (let end = t.length - 1; end > 1 && end >= t.length - 6; end--) {
+      try {
+        return JSON.parse(t.slice(0, end));
+      } catch {
+        /* keep trimming */
+      }
+    }
     return v;
   }
 };
