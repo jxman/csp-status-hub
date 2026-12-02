@@ -290,7 +290,11 @@ export async function fetchOci(): Promise<ProviderStatus> {
   // verified — no live OCI incident existed to test against. If status.json disagrees
   // with the RSS (reports non-operational while the RSS shows nothing active),
   // synthesize a single fallback incident so alerting never goes silent.
-  if (overallStatus !== 'operational' && activeParsed.length === 0) {
+  // Only in this case is OCI's own summary line worth showing on the card: with
+  // real incidents parsed, the badge and incident list already say it, and no
+  // other provider's card carries an extra banner.
+  const usedFallback = overallStatus !== 'operational' && activeParsed.length === 0;
+  if (usedFallback) {
     activeIncidents.push({
       id: 'oci-current-incident',
       title: description,
@@ -314,6 +318,6 @@ export async function fetchOci(): Promise<ProviderStatus> {
     activeIncidents,
     sourceUrl: 'https://ocistatus.oraclecloud.com/',
     dataFetchedAt: fetchedAt,
-    coverageNote: overallStatus !== 'operational' ? `OCI reports: ${description}` : undefined,
+    coverageNote: usedFallback ? `OCI reports: ${description}` : undefined,
   };
 }
