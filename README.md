@@ -296,7 +296,12 @@ sequenceDiagram
 
 - **New incident** = an incident ID that wasn't in the previous snapshot, not "overall status went non-operational". A status-based trigger would miss a new incident while an unrelated one already has the provider degraded. The first check ever recorded for a provider is a baseline only.
 - **Resolved** = an ID in the last snapshot that's missing from the fresh fetch. Works whether a provider publishes an explicit resolved marker or just drops the entry.
-- **Renamed** = a vanished ID and a new ID from the same provider, in the same poll, with the same `startTime`. Azure has no stable incident ID, so retitling an incident changes its derived ID; these pairs are treated as one incident (no emails, AI brief re-run under the new ID) instead of a false resolved + new pair. Ambiguous matches fall through to normal handling (`api/_lib/incidentRenames.ts`).
+- **Renamed / superseded** = Azure has no stable incident ID, so editing or widening an incident changes its derived ID. Three cases are paired and treated as one incident (no emails, no `incident_history` row, AI brief re-run under the new ID); anything ambiguous falls through to normal new/resolved handling (`api/_lib/incidentRenames.ts`):
+  - **Same-poll rename:** a vanished ID and a new ID from the same provider in one poll with the same `startTime`. For Azure, an identical title also counts, because Microsoft can correct an entry's `startTime` when it republishes it.
+  - **Overlap, new side (Azure only):** a new ID whose title exactly matches an incident that is still active. Microsoft sometimes publishes the edited entry a poll before dropping the old one, so the two coexist; without this the new entry sent a false "new incident" email.
+  - **Overlap, resolved side (Azure only):** a vanished ID whose title exactly matches another active incident, so the old entry leaving the feed is not a resolution.
+  
+  Overlap matching uses the title only, never `startTime`: two genuinely separate incidents can start in the same minute, and a start-time match would swallow one of their emails.
 - **Dispatch:** confirmed subscribers following the provider (or `"all"`) are emailed in parallel; every attempt — success or failure — is logged to `notification_log`. Emails list the affected regions and link to a dashboard deep link (`/?provider=…&incidentId=…`) that scrolls to the incident and opens its AI Insight panel.
 - **Azure resolved incidents:** Azure's feed just drops a cleared incident, so its last snapshot is saved to Redis `resolved:azure` and merged back into `/api/status/azure` for 24h.
 - **Cadence:** Vercel Hobby's native cron runs at most once a day — too coarse for alerting — so an AWS EventBridge Rule calls `check-status` every 5 minutes through an API Destination (`Authorization: Bearer $CRON_SECRET`). Vercel's daily cron stays wired as a free fallback. Provisioned by `scripts/setup-eventbridge-cron.sh`.
@@ -678,7 +683,7 @@ csp-status-hub/
 │       ├── pdf/                      BriefDocument, render + Blob upload, slug
 │       ├── runRetention.ts           Per-run labels + cleanup query
 │       ├── incidentHistory.ts        History writes + 90-day retention constant
-│       ├── incidentRenames.ts        Renamed-incident matching
+│       ├── incidentRenames.ts        Renamed and overlapping-incident matching
 │       ├── resolvedIncidents.ts      Azure resolved-incident cache
 │       ├── signupLimits.ts           Honeypot + per-email/daily limits
 │       ├── azureFetcher.ts           Azure fetch/parse (proxy + cron)
@@ -834,7 +839,7 @@ Vercel's native cron from `vercel.json`.
 - **`check-status` is not a safe healthcheck.** It detects changes *and* sends real emails in the same request, so calling it manually can send live notifications.
 - **AWS doesn't always change an incident's `<title>` when it resolves.** Some incidents state the resolution only in `<description>`, so `awsFetcher.ts`'s `isResolved()` checks both.
 - **A new AI brief can take ~5 minutes to show** because the pointer request is edge-cached for 5 minutes. Query `/api/analysis/latest?id=<row id>` to see a fresh run immediately.
-- **Azure incident IDs are derived, not stable.** Rename matching handles the common case; changing the ID fingerprint logic itself would read every in-flight incident as resolved + new and re-email subscribers.
+- **Azure incident IDs are derived, not stable.** Rename matching (same-poll plus the Azure-only title overlap check) handles the common cases; changing the ID fingerprint logic itself would read every in-flight incident as resolved + new and re-email subscribers. Not covered: an incident that is both retitled and overlapped across polls, which would still send a false pair.
 
 More provider-specific caveats are in `claude.md` §9.
 

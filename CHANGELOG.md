@@ -136,6 +136,12 @@ Oldest first.
 - Production deploys are now gated: a new GitHub Actions workflow (`ci.yml`, job `ci-checks`) runs lint and build on every push to `main` and on pull requests, and a Vercel Deployment Check holds the production domain until it passes. Tested with a deliberate lint error (the deployment never went live) and a clean empty commit (live about 35s after the push)
 - The gate was first set to require `verify`, the job name of the scheduled GCP-catalog and GA4 workflows. Those never run on a push, so deployments sat in "Running Checks" indefinitely; the required check is now `ci-checks` only
 
+### 2026-12-13
+
+- Azure: editing or widening an incident no longer sends a false "new incident" or "resolved" email. An Azure Storage incident was republished with category tags and a corrected `startTime` (18:57:30 → 18:00:00) while the original entry was still in the feed, so subscribers got a false "new incident" at 19:07 UTC and a false "resolved" at 19:12 for one ongoing event. `incidentRenames.ts` now also pairs Azure ids on an identical title, and a new `matchOverlappingIncidents` handles old and new entries that coexist across polls (title only, so unrelated incidents that share a start minute still alert). Superseded ids send no email and write no `incident_history` row. Replayed through the real handler: before, new + new + resolved; after, one new
+- Deleted the false `incident_history` row the 19:12 poll had written, which showed the still-active incident under "Past incidents"
+- Known gap: an incident that is both retitled and overlapped across polls is not caught (overlap needs identical titles)
+
 ---
 
 ## Design history
