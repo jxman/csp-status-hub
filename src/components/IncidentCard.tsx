@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Incident, Provider } from '../types/status';
 import { formatDateTime, formatRelative } from '../utils/formatters';
 import { trackEvent } from '../utils/analytics';
@@ -16,6 +17,33 @@ interface Props {
   onSubscribe?: () => void;
 }
 
+// Updates longer than this collapse to a few lines behind a Read more toggle.
+// Azure's can run to several thousand characters; AWS/GCP/OCI are mostly short.
+const LONG_UPDATE_CHARS = 450;
+
+// A short single-line paragraph with no sentence punctuation or comma is one of
+// Azure's section headings ("What happened", "Mitigation and recovery").
+// Only applied to Azure: the other providers' updates have no heading structure,
+// so a short opening sentence there must not turn bold.
+function isHeading(paragraph: string): boolean {
+  return paragraph.length <= 70 && !paragraph.includes('\n') && !paragraph.includes(',') && !/[.!?•]/.test(paragraph.slice(-1)) && !paragraph.startsWith('•');
+}
+
+function UpdateText({ text, headings, clamped }: { text: string; headings: boolean; clamped: boolean }) {
+  const paragraphs = text.split(/\n{2,}/);
+  return (
+    <div className={`inc-body${clamped ? ' clamped' : ''}`}>
+      {paragraphs.map((p, i) =>
+        headings && paragraphs.length > 1 && isHeading(p) ? (
+          <div key={i} className="inc-body-h">{p}</div>
+        ) : (
+          <p key={i} className="inc-body-p">{p}</p>
+        )
+      )}
+    </div>
+  );
+}
+
 const providerShort: Record<Provider, string> = {
   aws: 'AWS', azure: 'Azure', gcp: 'GCP', oci: 'OCI',
 };
@@ -24,6 +52,9 @@ export function IncidentCard({ incident, provider, autoExpand, briefId, historic
   const isResolved = incident.status === 'resolved';
   const sevClass = incident.severity === 'high' ? 'high' : 'med';
   const sevLabel = incident.severity === 'high' ? 'High' : incident.severity === 'medium' ? 'Med' : 'Low';
+
+  const [expanded, setExpanded] = useState(false);
+  const isLongUpdate = incident.latestUpdate.length > LONG_UPDATE_CHARS;
 
   const regionChips = incident.affectedRegions.slice(0, 2);
   const extraRegions = incident.affectedRegions.length - regionChips.length;
@@ -59,7 +90,22 @@ export function IncidentCard({ incident, provider, autoExpand, briefId, historic
       </div>
 
       {incident.latestUpdate && (
-        <div className="inc-body">{incident.latestUpdate}</div>
+        <div className="inc-body-wrap">
+          <UpdateText text={incident.latestUpdate} headings={provider === 'azure'} clamped={isLongUpdate && !expanded} />
+          {isLongUpdate && (
+            <button
+              type="button"
+              className="link-btn inc-read-more"
+              aria-expanded={expanded}
+              onClick={() => {
+                setExpanded((v) => !v);
+                if (!expanded) trackEvent('incident_read_more', { provider, incident_id: incident.id });
+              }}
+            >
+              {expanded ? 'Show less' : 'Read more'}
+            </button>
+          )}
+        </div>
       )}
 
       <div className="inc-foot">

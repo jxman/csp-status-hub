@@ -64,8 +64,16 @@ function worstStatus(statuses: StatusLevel[]): StatusLevel {
   return 'operational';
 }
 
+// Azure's descriptions are structured HTML (<p><strong>What happened</strong></p><p>…</p>).
+// Block boundaries become newlines so headings and paragraphs stay separate in the
+// plain-text latestUpdate (the dashboard renders it with white-space: pre-line);
+// everything else collapses to single spaces.
 function stripHtml(html: string): string {
   return html
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\/\s*(?:p|div|h[1-6]|ul|ol|table)\s*>/gi, '\n\n')
+    .replace(/<\/\s*(?:li|tr)\s*>/gi, '\n')
+    .replace(/<\s*li\b[^>]*>/gi, '• ')
     .replace(/<[^>]*>/g, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
@@ -73,7 +81,9 @@ function stripHtml(html: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 

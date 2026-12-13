@@ -482,7 +482,14 @@ body {
   align-items: flex-end; gap: 8px; flex: 0 0 auto;
 }
 .incident .inc-time { color: var(--ink-3); font-size: 12px; font-family: 'Geist Mono', monospace; }
-.incident .inc-body { grid-column: 1 / -1; color: var(--ink-2); font-size: 13px; line-height: 1.55; margin-top: 6px; }
+.incident .inc-body-wrap { grid-column: 1 / -1; margin-top: 6px; }
+.incident .inc-body { color: var(--ink-2); font-size: 13px; line-height: 1.55; }
+.incident .inc-body-p { margin: 0 0 8px; white-space: pre-line; }
+.incident .inc-body-h { margin: 10px 0 2px; font-weight: 600; color: var(--ink); }
+.incident .inc-body > :first-child { margin-top: 0; }
+.incident .inc-body > :last-child { margin-bottom: 0; }
+.incident .inc-body.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.incident .inc-read-more { font-size: 12px; margin-top: 4px; }
 .incident .inc-foot {
   grid-column: 1 / -1;
   display: flex; justify-content: space-between; align-items: center;
