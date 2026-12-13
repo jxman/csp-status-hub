@@ -5,7 +5,7 @@ import { sql } from '../_lib/db.js';
 import { redis, snapshotKey, type ProviderSnapshot } from '../_lib/redis.js';
 import { sendOutageNotificationEmail, sendResolutionNotificationEmail } from '../_lib/email.js';
 import { getDisabledProviders } from '../_lib/analysisSettings.js';
-import { matchRenamedIncidents, type IncidentRename } from '../_lib/incidentRenames.js';
+import { matchRenamedIncidents, matchOverlappingIncidents, type IncidentRename } from '../_lib/incidentRenames.js';
 import { recordResolvedIncidents } from '../_lib/resolvedIncidents.js';
 import { buildResolvedIncident, recordIncidentHistory } from '../_lib/incidentHistory.js';
 import { regionLabels } from '../_lib/regionLabels.js';
@@ -165,16 +165,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       );
       const appearedIds = activeIds.filter((id) => !previousIds.includes(id));
       const vanishedIds = previousIds.filter((id) => !activeIds.includes(id));
-      // A vanished id and a new id with the same startTime are one incident
+      // A vanished id and a new id for the same incident are one incident
       // whose derived id changed because the provider edited it (see
       // incidentRenames.ts) — not a resolution plus a new incident. Pull
       // those out so neither email fires; the new id is re-analyzed as a
-      // content change instead.
-      const renames = isFirstCheck
+      // content change instead. Azure's ids are unstable fingerprints, so it
+      // also matches on identical title and handles the case where the edited
+      // entry appeared a poll before the old one left the feed.
+      const matchOptions = { matchOnTitle: provider === 'azure' };
+      const sameRenames = isFirstCheck
         ? []
-        : matchRenamedIncidents(vanishedIds, appearedIds, previousIncidentSnapshots, activeIncidentSnapshots);
-      const renamedFromIds = new Set(renames.map((r) => r.fromId));
+        : matchRenamedIncidents(vanishedIds, appearedIds, previousIncidentSnapshots, activeIncidentSnapshots, matchOptions);
+      const unpairedVanished = vanishedIds.filter((id) => !sameRenames.some((r) => r.fromId === id));
+      const unpairedAppeared = appearedIds.filter((id) => !sameRenames.some((r) => r.toId === id));
+      const overlap =
+        isFirstCheck || provider !== 'azure'
+          ? { newIds: [], resolvedIds: [] }
+          : matchOverlappingIncidents(
+              unpairedVanished,
+              unpairedAppeared,
+              activeIds,
+              activeIds.filter((id) => previousIds.includes(id)),
+              previousIncidentSnapshots,
+              activeIncidentSnapshots
+            );
+      // renames: toId is a newly seen id to re-analyze. supersededResolved:
+      // the old id vanished but its incident lives on under an id we already
+      // track, so there is nothing new to analyze.
+      const renames = [...sameRenames, ...overlap.newIds];
+      const supersededResolved = overlap.resolvedIds;
       const renamedToIds = new Set(renames.map((r) => r.toId));
+      const renamedFromIds = new Set([...sameRenames, ...supersededResolved].map((r) => r.fromId));
       const newIncidentIds = appearedIds.filter((id) => !renamedToIds.has(id));
       const resolvedIncidentIds = vanishedIds.filter((id) => !renamedFromIds.has(id));
       const notifyWorthy = !isFirstCheck && newIncidentIds.length > 0;
@@ -264,12 +285,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       results[provider] = { notifyWorthy, from: previousStatus, to: status.overallStatus, newIncidentIds, resolvedIncidentIds };
-      if (renames.length > 0) {
-        results[provider].renamedIncidents = renames;
-        for (const { fromId, toId } of renames) {
+      const allRenames = [...renames, ...supersededResolved];
+      if (allRenames.length > 0) {
+        results[provider].renamedIncidents = allRenames;
+        for (const { fromId, toId, kind } of allRenames) {
+          const fromTitle = previousTitles[fromId] ?? activeIncidentTitles[fromId] ?? '';
           console.log(
-            `[check-status] rename: ${provider} incident ${fromId} -> ${toId} (same startTime ${activeIncidentSnapshots[toId]?.startTime}; ` +
-              `title "${previousTitles[fromId] ?? ''}" -> "${activeIncidentTitles[toId] ?? ''}") — no new/resolved emails sent`
+            `[check-status] ${kind === 'rename' ? 'rename' : `rename (${kind})`}: ${provider} incident ${fromId} -> ${toId} ` +
+              `(startTime ${previousIncidentSnapshots[fromId]?.startTime ?? activeIncidentSnapshots[fromId]?.startTime} -> ${activeIncidentSnapshots[toId]?.startTime}; ` +
+              `title "${fromTitle}" -> "${activeIncidentTitles[toId] ?? ''}") — no new/resolved emails sent`
           );
         }
       }
